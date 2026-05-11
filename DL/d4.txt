@@ -1,0 +1,103 @@
+# ==============================
+# Google Stock Price Prediction using RNN (LSTM)
+# ==============================
+
+# Step 1: Import Libraries
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+from sklearn.preprocessing import MinMaxScaler
+from tensorflow.keras.models import Sequential
+from tensorflow.keras.layers import Dense, LSTM, Dropout, Input
+
+# ---- Download GOOG dataset ----
+!pip install yfinance -q
+import yfinance as yf
+goog = yf.download("GOOG", start="2015-01-01", end="2023-12-31", auto_adjust=True)
+goog.columns = goog.columns.get_level_values(0)  # flatten multi-level columns
+goog.reset_index(inplace=True)
+goog.to_csv("GOOG.csv", index=False)
+# --------------------------------
+
+# Step 2: Load Dataset
+data = pd.read_csv("GOOG.csv")
+print(data.head())
+
+# Step 3: Extract Open Price Column
+dataset = data['Open'].values
+dataset = dataset.reshape(-1, 1)
+
+# Step 4: Scale Data Between 0 and 1
+scaler = MinMaxScaler(feature_range=(0, 1))
+dataset = scaler.fit_transform(dataset)
+
+# Step 5: Split into Training and Testing Data
+from sklearn.model_selection import train_test_split
+training_data, testing_data = train_test_split(
+    dataset, test_size=0.2, shuffle=False
+)
+
+# Step 6: Create Dataset Function
+def create_dataset(dataset, time_step=60):
+    X = []
+    Y = []
+    for i in range(len(dataset) - time_step - 1):
+        X.append(dataset[i:(i + time_step), 0])
+        Y.append(dataset[i + time_step, 0])
+    return np.array(X), np.array(Y)
+
+# Step 7: Create Training and Testing Dataset
+time_step = 60
+X_train, Y_train = create_dataset(training_data, time_step)
+X_test, Y_test = create_dataset(testing_data, time_step)
+
+# Step 8: Reshape Data for LSTM
+X_train = X_train.reshape(X_train.shape[0], X_train.shape[1], 1)
+X_test = X_test.reshape(X_test.shape[0], X_test.shape[1], 1)
+print("X_train Shape:", X_train.shape)
+print("X_test Shape:", X_test.shape)
+
+# ==============================
+# Step 9: Build RNN (LSTM) Model
+# ==============================
+model = Sequential()
+
+# First LSTM Layer
+model.add(Input(shape=(X_train.shape[1], 1)))
+model.add(LSTM(units=50, return_sequences=True))
+model.add(Dropout(0.2))
+
+# Second LSTM Layer
+model.add(LSTM(units=50, return_sequences=True))
+model.add(Dropout(0.2))
+
+# Third LSTM Layer
+model.add(LSTM(units=50))
+model.add(Dropout(0.2))
+
+# Output Layer
+model.add(Dense(units=1))
+
+# Step 10: Compile Model
+model.compile(optimizer='adam', loss='mean_squared_error')
+
+# Step 11: Train Model
+history = model.fit(X_train, Y_train, epochs=100, batch_size=32)
+
+# Step 12: Predict on Test Data
+predictions = model.predict(X_test)
+
+# Step 13: Convert Back to Original Values
+predictions = scaler.inverse_transform(predictions)
+Y_test = Y_test.reshape(-1, 1)
+Y_test = scaler.inverse_transform(Y_test)
+
+# Step 14: Plot Results
+plt.figure(figsize=(10, 6))
+plt.plot(Y_test, color='blue', label='Actual Price')
+plt.plot(predictions, color='red', label='Predicted Price')
+plt.title("Google Stock Price Prediction")
+plt.xlabel("Time")
+plt.ylabel("Google Stock Price")
+plt.legend()
+plt.show()

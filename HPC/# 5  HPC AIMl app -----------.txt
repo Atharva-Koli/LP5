@@ -1,0 +1,92 @@
+# 5 : HPC AI + Ml app -----------
+
+
+from mpi4py import MPI
+import tensorflow as tf
+import numpy as np
+
+# ---------------- MPI Setup ----------------
+comm = MPI.COMM_WORLD
+rank = comm.Get_rank()
+size = comm.Get_size()
+
+# ---------------- Load Dataset ----------------
+mnist = tf.keras.datasets.mnist
+(x_train, y_train), (x_test, y_test) = mnist.load_data()
+
+# Normalize
+x_train = x_train / 255.0
+x_test = x_test / 255.0
+
+# Reshape for CNN
+x_train = x_train.reshape(-1, 28, 28, 1)
+x_test = x_test.reshape(-1, 28, 28, 1)
+
+# ---------------- Model Definition ----------------
+def create_model():
+    model = tf.keras.models.Sequential([
+        tf.keras.layers.Input(shape=(28, 28, 1)),
+        tf.keras.layers.Conv2D(32, (3,3), activation='relu'),
+        tf.keras.layers.MaxPooling2D((2,2)),
+        tf.keras.layers.Flatten(),
+        tf.keras.layers.Dense(10, activation='softmax')
+    ])
+    return model
+
+model = create_model()
+
+# Compile model
+model.compile(optimizer='adam',
+              loss='sparse_categorical_crossentropy',
+              metrics=['accuracy'])
+
+# ---------------- Split Data Across MPI Nodes ----------------
+n = len(x_train)
+chunk = n // size
+start = rank * chunk
+end = (rank + 1) * chunk if rank != size - 1 else n
+
+x_local = x_train[start:end]
+y_local = y_train[start:end]
+
+# ---------------- Training ----------------
+epochs = 5
+for epoch in range(epochs):
+
+    # Train locally
+    model.fit(x_local, y_local,
+              epochs=1,
+              batch_size=32,
+              verbose=0)
+
+    # Get weights
+    weights = model.get_weights()
+
+    # Flatten weights into 1D array
+    flat_weights = np.concatenate([w.flatten() for w in weights])
+
+    # Buffer for averaged weights
+    avg_weights = np.zeros_like(flat_weights)
+
+    # ---------------- MPI Allreduce ----------------
+    comm.Allreduce(flat_weights, avg_weights, op=MPI.SUM)
+    avg_weights = avg_weights / size
+
+    # ---------------- Restore Weights ----------------
+    new_weights = []
+    idx = 0
+    for w in weights:
+        shape = w.shape
+        size_w = np.prod(shape)
+        new_w = avg_weights[idx:idx+size_w].reshape(shape)
+        new_weights.append(new_w)
+        idx += size_w
+
+    model.set_weights(new_weights)
+
+    # ---------------- Evaluation ----------------
+    test_loss, test_acc = model.evaluate(x_test, y_test, verbose=0)
+    test_acc = comm.allreduce(test_acc, op=MPI.SUM)
+
+    if rank == 0:
+        print(f"Epoch {epoch+1}: Test Accuracy = {test_acc/size:.4f}")
